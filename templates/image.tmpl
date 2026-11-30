@@ -15,11 +15,11 @@ else
 fi
 
 
-# If obsinp is a file, then we are in an array job
+# A list with one observation is submitted as a single job, not an array.
 if [[ -f "${obsinp}" ]]; then
-    taskid="${SLURM_ARRAY_TASK_ID}"
-    jobid="${SLURM_ARRAY_JOB_ID}"
-    obsid="$(sed -n -e ${SLURM_ARRAY_TASK_ID}p ${obsinp})"
+    taskid="${SLURM_ARRAY_TASK_ID:-1}"
+    jobid="${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID}}"
+    obsid="$(sed -n -e "${taskid}p" "${obsinp}")"
     tmpdir="/tmp/slurm_image_${jobid}_${taskid}"
 else
     taskid=1
@@ -272,12 +272,13 @@ scalebias=(-multiscale-scale-bias 0.6) # NIGHT will avoid galactic plane and Vir
 set -o pipefail
 # Deep clean (for pipeline)
 # image parameter test log
+# note: default -nmiter 3, -niter 1e5. See if we can get better results with more iterations.
 wsclean \
     -gridder wgridder \
     -abs-mem "${PROGMEMORY}" \
     "${multiscale[@]}" \
     "${scalebias[@]}" \
-    -nmiter 3 \
+    -nmiter 4 \
     -niter 1000000 \
     -auto-mask "${msigma}" \
     -auto-threshold "${tsigma}" \

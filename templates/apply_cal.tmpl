@@ -8,11 +8,11 @@ selfcal=SELFCAL
 project_dir=PROJECT_DIR
 debug=DEBUG
 
-# If obsinp is a file, then we are in an array job
+# A list with one observation is submitted as a single job, not an array.
 if [[ -f "${obsinp}" ]]; then
-    taskid="${SLURM_ARRAY_TASK_ID}"
-    jobid="${SLURM_ARRAY_JOB_ID}"
-    obsid="$(sed -n -e ${SLURM_ARRAY_TASK_ID}p ${obsinp})"
+    taskid="${SLURM_ARRAY_TASK_ID:-1}"
+    jobid="${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID}}"
+    obsid="$(sed -n -e "${taskid}p" "${obsinp}")"
 else
     taskid=1
     jobid="${SLURM_JOB_ID}"

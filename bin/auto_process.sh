@@ -311,7 +311,7 @@ process_obsids() {
             echo -e "${BLD}${BCYN}$(date '+%Y-%m-%d %H:%M:%S') # INFO #${RST} Waiting for all jobs in batch ${batch_num} of ${num_batches} to finish before starting the next batch..."
             echo -e "${BLD}${BCYN}$(date '+%Y-%m-%d %H:%M:%S') # INFO #${RST} Meanwhile, you can watch the status of your jobs using 'squeue --me' or 'squeue -u ${USER}' in another terminal."
             # Here, squeue displays only the jobs which are either waiting for resources or still running.
-            while squeue --me -h -o "%i" | grep -q ${jobid}; do # If I am able to grep the jobid, then it is still running. If not, then it has finished.
+            while squeue --me -h -o "%i" | grep -q ${jobid}; do  # If I am able to grep the jobid, then it is still running. If not, then it has finished.
                 sleep 10
             done
         fi

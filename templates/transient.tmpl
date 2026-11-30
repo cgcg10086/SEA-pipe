@@ -18,11 +18,11 @@ else
     datacolumn="DATA"
 fi
 
-# If obsinp is a file, then we are in an array job
+# A list with one observation is submitted as a single job, not an array.
 if [[ -f "${obsinp}" ]]; then
-    taskid="${SLURM_ARRAY_TASK_ID}"
-    jobid="${SLURM_ARRAY_JOB_ID}"
-    obsid="$(sed -n -e ${SLURM_ARRAY_TASK_ID}p ${obsinp})"
+    taskid="${SLURM_ARRAY_TASK_ID:-1}"
+    jobid="${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID}}"
+    obsid="$(sed -n -e "${taskid}p" "${obsinp}")"
     tmpdir="/tmp/slurm_transient_${jobid}_${taskid}"
 else
     taskid=1
@@ -168,7 +168,8 @@ intervals_out="${ninterval}"
 # -subtract-model	Subtract the model in MODEL_DATA, written by the deep clean, from the data.
 # -no-update-model-required	Do not overwrite MODEL_DATA, so the model stays intact
 # Use the time steps from start up to but not including stop, and make N separate images 
-rm -f "${obsid}"_transient-t????-*.fits      # always start from new frames: no old frames from a run that stopped halfway
+
+rm -f "${obsid}"_transient-t????-*.fits      # always start from new frames: no old frames from a run that stopped halfway since it's harder to check and won't cost much time to redo.
 
 if [[ "$(ls "${obsid}"_transient-t????-image.fits 2>/dev/null | wc -l)" -ne $intervals_out ]]; then
     # makes one image per time step 
@@ -252,7 +253,7 @@ test_fail $?
 
 # stack the image and the model frames into a hdf5 container
 # Use all the frames 
-# Note: make_imstack.py requires image_size % stamp_size == 0, default stamp was 16. So image size must be devidable by 16. 
+# No longer required for the updated make_imstack.py old version: make_imstack.py requires image_size % stamp_size == 0, default stamp was 16.  
 "${GXBASE}/sea_src/bin/make_imstack.py" --start 0 -n "${intervals_out}" "${obsid}_transient"
 test_fail $?
 
