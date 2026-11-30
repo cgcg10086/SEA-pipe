@@ -37,6 +37,8 @@ Options:
     -h              : Print this help message and exit.
     obsinp          : (Required) The ObsID(s) to process, or a text file of obsids (newline separated). If specifying multiple obsids, they should be separated by spaces.
 
+After processing, the script runs pipeline_summary.py for the input observations. Test mode skips the summary.
+
 Examples:
     $(basename $0) -p myproject -r obsids.txt
     $(basename $0) -p myproject -e SEA-pipe-setonix.profile -b 250 -r -s obsids.txt
@@ -151,8 +153,10 @@ sanity_checks() {
 
     if [[ -f "${obsinp}" ]]; then
         mapfile -t obsid_array < "${obsinp}"
+        summary_list="${obsinp}"
     else
         obsid_array=(${obsinp})
+        summary_list=
     fi
 
     for obsid in "${obsid_array[@]}"; do # Validate that all the obsids are integers
@@ -161,6 +165,11 @@ sanity_checks() {
             return 1
         fi
     done
+
+    if [[ "${#obsid_array[@]}" -eq 0 ]]; then
+        echo -e "${BLD}${BRED}$(date '+%Y-%m-%d %H:%M:%S') # ERROR # The observation list is empty.${RST}" 1>&2
+        return 1
+    fi
 
     if [[ "${batchsize}" -gt 250 ]]; then
         echo -e "${BLD}${BYLW}$(date '+%Y-%m-%d %H:%M:%S') # WARNING # There are 4 mandatory processing steps (autocal, apply_cal, uvflag, image), and SLURM will allow a maximum of 1000 submitted jobs.${RST}" 1>&2
@@ -311,7 +320,25 @@ process_obsids() {
             echo -e "${BLD}${BCYN}$(date '+%Y-%m-%d %H:%M:%S') # INFO #${RST} Waiting for all jobs in batch ${batch_num} of ${num_batches} to finish before starting the next batch..."
             echo -e "${BLD}${BCYN}$(date '+%Y-%m-%d %H:%M:%S') # INFO #${RST} Meanwhile, you can watch the status of your jobs using 'squeue --me' or 'squeue -u ${USER}' in another terminal."
             # Here, squeue displays only the jobs which are either waiting for resources or still running.
-            while squeue --me -h -o "%i" | grep -q ${jobid}; do  # If I am able to grep the jobid, then it is still running. If not, then it has finished.
+            # Earlier check: while squeue --me -h -o "%i" | grep -q ${jobid}; do
+            while :; do # starts an infinite loop 
+                # -h removes the header; %A prints array parent IDs (or job IDs for non-arrays).
+                queued_jobs=$(squeue --me -h -o "%A") || {
+                    echo "Error: could not check Slurm job status; summary will not run." >&2
+                    return 1
+                }
+                jobs_running=
+                # Quoted "${array[@]}" expands to one separate word per array element.
+                for submitted_job in "${all_submitted_jobs[@]}"; do
+                    # printf sends the queue text to grep; -F is literal, -x matches the whole line, -q is quiet.
+                    if printf '%s\n' "${queued_jobs}" | grep -Fxq "${submitted_job}"; then
+                        jobs_running=1
+                        break
+                    fi
+                done
+                if [[ -z "${jobs_running}" ]]; then
+                    break
+                fi
                 sleep 10
             done
         fi
@@ -321,7 +348,23 @@ process_obsids() {
     echo -e "${BLD}${BGRN}$(date '+%Y-%m-%d %H:%M:%S') # LOG # Completed processing all batches. Below is the accounting information for all submitted jobs:${RST}"
     echo "" # Just making some space here for a beautiful sacct table header.
     # We need to parse a comma-separated list of job IDs to the sacct command.
+    # "${array[*]}" joins elements using the first character of IFS; the subshell limits the IFS change.
     sacct --jobs "$(IFS=,; echo "${all_submitted_jobs[*]}")" --units=G --format=JobID%25,JobName%50,State,ExitCode,MaxRSS,ReqMem,Elapsed,AllocCPUS,UserCPU,SystemCPU,TotalCPU
+}
+
+run_pipeline_summary() {
+    if [[ -z "${summary_list}" ]]; then
+        # mktemp replaces the Xs with a unique suffix.
+        summary_list=$(mktemp "${project_dir}/auto_process_obsids.XXXXXXXX") || return 1
+        # "${obsid_array[@]}" supplies each ID separately; printf writes one ID per line.
+        printf '%s\n' "${obsid_array[@]}" > "${summary_list}" || return 1
+        echo "Input observation list for summary: ${summary_list}"
+    fi
+    if [[ -n "${tilelist}" ]]; then
+        singularity exec "${GXCONTAINER}" python3 "${GXBASE}/sea_src/bin/pipeline_summary.py" "${project_dir}" "${summary_list}" --tiles "${tilelist}"
+    else
+        singularity exec "${GXCONTAINER}" python3 "${GXBASE}/sea_src/bin/pipeline_summary.py" "${project_dir}" "${summary_list}"
+    fi
 }
 
 # Remove the ANSI color codes from the std_logs file to make them easier to read and parse.
@@ -435,8 +478,15 @@ main() {
     fi
     echo -e "${BLD}${BGRN}$(date '+%Y-%m-%d %H:%M:%S') # LOG # All sanity checks in auto_process.sh passed.${RST}"
 
-    process_obsids
+    process_obsids # Submits and waits for each batch before returning.
     exit_code=$?
+    # Summarize the full input list only after all batches have returned.
+    if [[ "${exit_code}" -eq 0 && -z "${test}" ]]; then
+        run_pipeline_summary || {
+            exit_code=$?
+            echo "Error: pipeline summary failed with exit code ${exit_code}." >&2
+        }
+    fi
     tidy-up_log_files # Tidy up the log files regardless of the exit code.
     if [[ "${exit_code}" -ne 0 ]]; then
         exit "${exit_code}"
