@@ -31,7 +31,7 @@ Options:
                       elevations and at higher frequencies where the sidelobes are above the horizon and as (or more) sensitive than the main lobe.
     -n              : Do (infield) self-calibration using obs_selfcal.sh, especially useful after subtracting the sidelobes, and apply the derived selfcal solutions.
     -i              : Do post-imaging corrections and processing using obs_postimage.sh.
-    -s              : Subtract the sky model from the observed visibilities, produce a data cube of snapshot images from the residual visibilities
+    -s              : Subtract the sky model from the observed visibilities, produce a data cube of snapshot images and an hdf5 file from the residual visibilities
                       (using the obs_transient.sh script) and run the transient detection filters (using the obs_tfilter.sh script).
     -t              : Test mode. Don't submit job, just make the batch file and then return the submission command.
     -h              : Print this help message and exit.
@@ -207,14 +207,14 @@ call_submission_script() {
             echo -e "${BLD}${BRED}$(date '+%Y-%m-%d %H:%M:%S') # ERROR # ${script} did not report a job ID.${RST}" >&2
             return 1
         fi
-        jobid="${stdout[-2]}"
-        jobid="${jobid##* }"
-        if ! [[ "${jobid}" =~ ^[0-9]+$ ]]; then
+        jobid="${stdout[-2]}"   # gets the job ID from the submitter’s output, which is the second last line of the stdout array.
+        jobid="${jobid##* }"    # Remove everything before the last space to get the job ID only.  
+        if ! [[ "${jobid}" =~ ^[0-9]+$ ]]; then  
             echo -e "${BLD}${BRED}$(date '+%Y-%m-%d %H:%M:%S') # ERROR # ${script} returned an invalid job ID: ${jobid}.${RST}" >&2
             return 1
         fi
-        all_submitted_jobs+=("${jobid}")
-        depend="-d ${jobid}"
+        all_submitted_jobs+=("${jobid}") 
+        depend="-d ${jobid}"      # Set the dependency for the next job submission to be this job ID, so that the next job will only start after this job completes successfully.
         echo -e "${BLD}${BGRN}$(date '+%Y-%m-%d %H:%M:%S') # LOG # JobID for ${script}: ${jobid}.${RST}"
     fi
     sleep 1 # Sleep for a second to avoid overwhelming the SLURM scheduler with too many job submissions in a short time.
@@ -250,6 +250,7 @@ process_obsids() {
                 batch_file="${batch_file}.tiles"
                 : > "${batch_file}" || return 1
                 for batch_obsid in "${batch_obsids[@]}"; do
+                    # grep "${batch_obsid}" "${tilelist}" >> "${batch_file}" # Earlier approach; it did not include observations without flags.
                     awk -v obsid="${batch_obsid}" '
                         { sub(/#.*/, "") }
                         $1 == obsid { count++; line = $0 }
@@ -264,6 +265,7 @@ process_obsids() {
                     ' "${tilelist}" >> "${batch_file}" || return 1
                 done
                 call_submission_script "obs_autoflag.sh" || return $?
+                rm -f -- "${batch_file}" || return 1
                 batch_file="${obsid_batch_file}"
             fi
 
