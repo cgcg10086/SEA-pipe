@@ -38,6 +38,7 @@ fi
 mwa_client "${mwa_client_args[@]}" \
     --csv="${obsinp}_manta.tmp" \
     --dir="${project_dir}"
+client_status=$?
 
 n=1
 downloaded_obsids=()     # obsids whose folder is now in <project>/<obsid>
@@ -84,9 +85,24 @@ for obsid in $obsid_array; do
         echo "$(date '+%Y-%m-%d %H:%M:%S') # WARNING # ${project_dir}/${obsid} already exists, so ${job_folders[0]} was NOT renamed. Move that folder away, then run: mv ${job_folders[0]} ${project_dir}/${obsid}"
         failed_obsids+=("${obsid}")
     else
-        mv "${job_folders[0]}" "${project_dir}/${obsid}"
-        basename "${job_folders[0]}" > "${project_dir}/${obsid}/${obsid}_asvo_jobid.txt"     # remember which ASVO job this came from
-        downloaded_obsids+=("${obsid}")
+        jobid=$(basename "${job_folders[0]}")
+        if mv "${job_folders[0]}" "${project_dir}/${obsid}"; then
+            echo "${jobid}" > "${project_dir}/${obsid}/${obsid}_asvo_jobid.txt"
+            downloaded_obsids+=("${obsid}")
+
+            if [[ "${client_status}" -eq 0 ]]; then
+                if rm -r -- "/scratch/mwasci/asvo/${jobid}"; then
+                    echo "Removed ASVO staging folder: /scratch/mwasci/asvo/${jobid}"
+                else
+                    echo "WARNING: Could not remove ASVO staging folder: /scratch/mwasci/asvo/${jobid}" >&2
+                fi
+            else
+                echo "WARNING: mwa_client failed; retaining ASVO staging folder for job ${jobid}." >&2
+            fi
+        else
+            echo "ERROR: Could not rename job ${jobid} for ${obsid}; ASVO source retained." >&2
+            failed_obsids+=("${obsid}")
+        fi
     fi
 
 
