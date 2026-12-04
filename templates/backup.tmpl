@@ -1,0 +1,70 @@
+#!/bin/bash
+# author: cgcg10086@gmail.com
+
+set -x 
+obsinp=OBSINP
+project_dir=PROJECT_DIR
+
+# A list with one observation is submitted as a single job, not an array.
+if [[ -f "${obsinp}" ]]; then
+    taskid="${SLURM_ARRAY_TASK_ID:-1}"
+    jobid="${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID}}" # 
+    obsid="$(sed -n -e "${taskid}p" "${obsinp}")"
+else
+    taskid=1
+    jobid=${SLURM_JOB_ID}
+    obsid="${obsinp}"
+fi
+
+# A function to test if a command failed and return the exit code if it did 
+test_fail(){
+    if [[ $1 != 0 ]]; then
+        exit "$1"
+    fi
+}
+
+cd "${project_dir}/${obsid}" || exit 1
+rm -f "${obsid}_backup_done.txt" || test_fail $?
+
+# count and report missing files 
+missing=0
+
+for f in "${obsid}_transient.hdf5"\
+ "${obsid}_transient-cube.fits"\
+ "${obsid}_deep-MFS-image.fits"\
+ "${obsid}_deep-MFS-model.fits"\
+ "${obsid}_local_gleam_model_solutions_initial_ref.bin"\
+ "${obsid}_local_gleam_model_solutions_initial_ref_phases.png"\
+ "${obsid}_local_gleam_model_solutions_initial_ref_amps.png"; do
+    if [[ ! -f "$f" ]]; then
+        echo "Missing file: $f"
+        ((missing += 1))
+    fi
+done
+
+# compress results 
+if [[ $missing -eq 0 ]]; then
+    tar -czvf "${obsid}_results_backup.tar.gz" "${obsid}_transient.hdf5" "${obsid}_transient-cube.fits" "${obsid}_deep-MFS-image.fits" "${obsid}_deep-MFS-model.fits" "${obsid}_local_gleam_model_solutions_initial_ref.bin" "${obsid}_local_gleam_model_solutions_initial_ref_phases.png" "${obsid}_local_gleam_model_solutions_initial_ref_amps.png"
+    # tar -xzvf "${obsid}_results_backup.tar.gz" -C path # extract the tarball to verify its contents
+    test_fail $?
+    echo "Local archive created; upload to Acacia has not been implemented."
+else
+    echo "Some files are missing, backup file not created." >&2
+    exit 1
+fi
+
+# Backup the compressed results to Acacia 
+module load rclone/1.68.1 || exit 1
+command -v rclone || exit 1
+export RCLONE_CONFIG="$HOME/.config/rclone.conf"
+
+# obs_date=$(date -d @$(echo "${obsid}" | cut -c1-10) +%Y-%m-%d) # wrong, MWA obsnum uses GPS seconds... 
+obs_date=$(singularity exec "${GXCONTAINER}" \
+    python3 "${GXBASE}/sea_src/bin/get_date.py" "${obsid}.metafits") || exit 1
+
+# cannot load rclone in the container, so we use the host's rclone to copy the backup file to Acacia
+rclone copyto \
+    "${obsid}_results_backup.tar.gz" \
+    "acacia:gcchen-night/${obs_date}/${obsid}.tar.gz" \
+    --stats 1m --log-level INFO || exit 1                  # prints transfer statistics every 1 minute 
+

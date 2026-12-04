@@ -23,7 +23,7 @@ export GXHOME="${GXSCRATCH}"    # HOME space for some tasks. In some system conf
                                 # Suggestion is the same path as the scratch space, e.g. $GXSCRATCH. Although if the HPC is configured correctly it could be set to HOME.
                                 # This variable is not used in any tasks -- but it used in the creation of the SINGULARITY_BINDPATH variable.
 # export GXCONTAINER="${SOFTBASE}/containers/gleamx_container_21Mar25.img"  # Absolute path to the GLEAM-X singularity container, including the file name, e.g. "${SOFTBASE}/containers/gleamx_container_21Mar25.img".
-export GXCONTAINER="/software/projects/pawsey0272/${GXUSER}/GLEAM-X-pipeline/gleamx_container_25Sep26.img"         # This container is still being evaluated in gcchen, some python modules failed to load
+export GXCONTAINER="/software/projects/pawsey0272/containers/gleamx_container_25Sep26.img"         # This container is still being evaluated in gcchen, some python modules failed to load but most are wrking 
 # This container is still being evaluated and available upon request from Kenil Ajudiya. In a future update, the container will be automatically downloaded alongside other data dependencies.
 
 # SLURM compute schedular information

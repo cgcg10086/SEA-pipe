@@ -12,7 +12,7 @@ Options:
     -d jobid        : SLURM JobID of the job whose successful completion is required before the first processing step starts. Default is no dependency.
     -p project      : (Required) Basename of the project directory.
     -b batchsize    : The size of the batch to process. Default is 100. This is to avoid SLURM job submission limits of 1000 submitted jobs.
-                      Since there are at least 4 mandatory processing steps (autocal, apply_cal, uvflag, image), the batch size must be at less than 250.
+                      The maximum is 450 with -C (stop after calibration), or 250 otherwise.
     -C              : Stop after Calibration and do not continue with the rest of the processing steps. This is used to inspect solution and write flag files.
     -A              : Start from Applycal and assume that flagging and calibration have been done. 
     -c calid        : The ObsID(s) of the calibration observation(s) to use. If a single ObsID is specified, solutions from project/calid/calid_*_solutions.bin
@@ -171,10 +171,14 @@ sanity_checks() {
         return 1
     fi
 
-    if [[ "${batchsize}" -gt 250 ]]; then
-        echo -e "${BLD}${BYLW}$(date '+%Y-%m-%d %H:%M:%S') # WARNING # There are 4 mandatory processing steps (autocal, apply_cal, uvflag, image), and SLURM will allow a maximum of 1000 submitted jobs.${RST}" 1>&2
-        echo -e "${BLD}${BYLW}$(date '+%Y-%m-%d %H:%M:%S') # WARNING # So, batch size must be less than 250. The specified batch size is ${batchsize}>250. Setting batch size to 250.${RST}" 1>&2
-        batchsize=250
+    if [[ -n "${stop_autocal}" ]]; then
+        max_batchsize=450
+    else
+        max_batchsize=250
+    fi
+    if [[ "${batchsize}" -gt "${max_batchsize}" ]]; then
+        echo -e "${BLD}${BYLW}$(date '+%Y-%m-%d %H:%M:%S') # WARNING # The specified batch size ${batchsize} exceeds the limit of ${max_batchsize}. Setting batch size to ${max_batchsize}.${RST}" 1>&2
+        batchsize="${max_batchsize}"
     fi
 
     if [[ "${#obsid_array[@]}" -gt "${batchsize}" ]]; then
@@ -278,7 +282,7 @@ process_obsids() {
                 batch_file="${obsid_batch_file}"
             fi
 
-            call_submission_script "obs_autocal.sh" "${ramcopy}" || return $?
+            call_submission_script "obs_autocal.sh" "${ramcopy}" -i || return $?
         fi
 
         if [[ -z "${stop_autocal}" ]]; then
@@ -310,6 +314,7 @@ process_obsids() {
                 call_submission_script "obs_transient.sh" "${ramcopy}" "${debug}" || return $?
 
                 # call_submission_script "obs_tfilter.sh" || return $?
+                call_submission_script "obs_backup.sh" || return $?
             fi
         fi
 
