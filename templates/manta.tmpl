@@ -22,6 +22,13 @@ fi
 
 obsid_array=$(awk '{print substr($1,8,10)}' < "${obsinp}_manta.tmp") # extract obsnum
 
+# copy the obs_list.txt for future flag list file. 
+if [[ ! -f "${obsinp}_flag.txt" ]]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') # INFO # ${obsinp}_flag.txt does not exist, so copying ${obsinp} to ${obsinp}_flag.txt for future flag list file."
+    cp "${obsinp}" "${obsinp}_flag.txt"
+fi
+
+
 if [[ "${GXTRACK}" == "track" ]]; then
     for i in $(seq 1 "${#obsid_array[@]}"); do
         "${GXBASE}/sea_src/bin/track_task.py" start --jobid="${SLURM_JOBID}" --taskid=${i} --start_time="$(date +%s)"

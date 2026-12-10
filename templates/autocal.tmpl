@@ -288,12 +288,39 @@ if echo "${result}" | grep -q fail; then
     test_fail 1
 fi
 
+# calculate residual standard deviation of the phase solutions per tile per polarization, save results to CSV file and database, and plot them. 
+python3 "${GXBASE}/sea_src/bin/phase_residuals.py" "${obsid}" "${project_dir}"
+test_fail $?
+
 # Move back the measurement set to the original location if we copied it to RAM
 if [[ -n "${ramcopy}" ]]; then
     rm -rf "${data_dir}/${obsid}.ms"
     mv "${ms}" "${data_dir}/"
     rm -rf "${tmpdir}"
 fi
+
+# Collect plots using relative links that also work through SSHFS.
+# Easy to inspect phase solution plots like a flipbook on laptop.
+# Usaful for manual flagging. 
+inspect_dir="${project_dir}/autocal_inspect"
+mkdir -p "${inspect_dir}/phases" "${inspect_dir}/amps" || exit 1
+
+for kind in phases amps; do
+    plot="${solutions%.bin}_ref_${kind}.png"
+    [[ "${plot##*/}" == earlier* ]] && continue
+    link="${inspect_dir}/${kind}/${plot}"
+
+    if [[ ! -f "${plot}" ]]; then
+        echo "WARNING: Plot not found: ${data_dir}/${plot}" >&2
+    elif [[ -e "${link}" || -L "${link}" ]]; then
+        echo "Link already exists; skipping: ${link}"
+    else
+        ln -s "../../${obsid}/${plot}" "${link}" || {
+            echo "ERROR: Could not create link: ${link}" >&2
+            exit 1
+        }
+    fi
+done
 
 if [[ "${GXTRACK}" == "track" ]]; then
     "${GXBASE}/sea_src/bin/track_task.py" finish --jobid="${jobid}" --taskid="${taskid}" --finish_time="$(date +%s)"
