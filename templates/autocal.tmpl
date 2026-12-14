@@ -45,6 +45,7 @@ test_fail() {
 
 # GLEAM-X sky model
 catfile="${SOFTBASE}/sky_models/GGSM_updated.fits"
+# catfile="${SOFTBASE}/sky_models/GLEAM-X_SM.fits" # Natasha added this model on December 14, 2026. Will test for calibration.
 
 # MWA beam information
 MWAPATH="${GXMWAPB}"
@@ -176,7 +177,7 @@ if [[ -n "${ionotest}" ]]; then
         di-calibrate \
         --max-iterations 500 \
         --timesteps $(eval echo {0..$(echo "$chunk_size - 1" | bc)}) \
-        --num-sources 500 \
+        --num-sources 1000 \
         --uvw-min "${minuv}lambda" \
         --uvw-max "${maxuv}lambda" \
         --beam-file "${MWAPATH}/mwa_full_embedded_element_pattern.h5" \
@@ -233,6 +234,7 @@ if [[ -n "${ionotest}" ]]; then
 
     echo "Ionospheric calibration finished. Creating plots and statistics. "
 
+    # Compare phase solutions from the first and last chunks and save pooled statistics.
     python3 "${GXBASE}/sea_src/bin/aocal_diff.py" --metafits="${metafits}" --names --lastsol "${solutions}" "${solutions1}" --refant="${refant}"
     if [[ -n "${GXDBHOST}" ]] && [[ -n "${GXDBPORT}" ]] && [[ -n "${GXDBUSER}" ]] && [[ -n "${GXDBPASS}" ]]; then
         "${GXBASE}/sea_src/bin/iono_update.py" --ionocsv "${obsid}_ionodiff.csv"
@@ -246,6 +248,7 @@ for old_file in "${obsid}"_local_gleam_model_solutions_initial*; do
         mv "${old_file}" "earlier_${earlier_run_stamp}_${old_file}"
     fi
 done
+
 
 # At the moment, assume that the ionosphere is OK, and derive some real solutions
 solutions="${obsid}_local_gleam_model_solutions_initial.bin"
@@ -302,25 +305,25 @@ fi
 # Collect plots using relative links that also work through SSHFS.
 # Easy to inspect phase solution plots like a flipbook on laptop.
 # Usaful for manual flagging. 
-inspect_dir="${project_dir}/autocal_inspect"
-mkdir -p "${inspect_dir}/phases" "${inspect_dir}/amps" || exit 1
+inspect_dir="${project_dir}/autocal_inspect" 
+# mkdir -p "${inspect_dir}/phases" "${inspect_dir}/amps" || exit 1
 
-for kind in phases amps; do
-    plot="${solutions%.bin}_ref_${kind}.png"
-    [[ "${plot##*/}" == earlier* ]] && continue
-    link="${inspect_dir}/${kind}/${plot}"
+# for kind in phases amps; do
+#     plot="${solutions%.bin}_ref_${kind}.png"
+#     [[ "${plot##*/}" == earlier* ]] && continue
+#     link="${inspect_dir}/${kind}/${plot}"
 
-    if [[ ! -f "${plot}" ]]; then
-        echo "WARNING: Plot not found: ${data_dir}/${plot}" >&2
-    elif [[ -e "${link}" || -L "${link}" ]]; then
-        echo "Link already exists; skipping: ${link}"
-    else
-        ln -s "../../${obsid}/${plot}" "${link}" || {
-            echo "ERROR: Could not create link: ${link}" >&2
-            exit 1
-        }
-    fi
-done
+#     if [[ ! -f "${plot}" ]]; then
+#         echo "WARNING: Plot not found: ${data_dir}/${plot}" >&2
+#     elif [[ -e "${link}" || -L "${link}" ]]; then
+#         echo "Link already exists; skipping: ${link}"
+#     else
+#         ln -s "../../../${obsid}/${plot}" "${link}" || {
+#             echo "ERROR: Could not create link: ${link}" >&2
+#             exit 1
+#         }
+#     fi
+# done
 
 if [[ "${GXTRACK}" == "track" ]]; then
     "${GXBASE}/sea_src/bin/track_task.py" finish --jobid="${jobid}" --taskid="${taskid}" --finish_time="$(date +%s)"
