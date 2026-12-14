@@ -158,14 +158,16 @@ def phase_wrt_East(diffs, metafits, names, obsid):
     outname = obsid+"_wrt_East.png"
     fig.savefig(outname)
 
-def csv_out(obsid, median, peak, std):
-    outformat = "{0},{1},{2},{3}\n"
-    outvars = [obsid, median, peak, std ]
+def csv_out(obsid, median, peak, std, median_abs_diff):
+    outformat = "{0},{1},{2},{3},{4}\n"
+    outvars = [obsid, median, peak, std, median_abs_diff]
     outputfile = obsid+"_ionodiff.csv"
     if not os.path.exists(outputfile):
         with open(outputfile, 'w') as output_file:
-           output_file.write("#obsid,median,peak,std\n")
+           output_file.write("#obsid,median,peak,std,median_abs_diff_deg\n")
            output_file.write(outformat.format(*outvars))
+    else:
+        print("WARNING: {} already exists; preserving the earlier triage result.".format(outputfile), file=sys.stderr)
 
 if __name__ == '__main__':
     parser = OptionParser(usage = "usage: %prog binfile" +
@@ -203,8 +205,10 @@ if __name__ == '__main__':
         diffs = np.array(diff(ao, options.refant))
     
     # Flatten array and delete NaNs for histogram
-    median, peak, std = histo_diffs(diffs[np.logical_not(np.isnan(diffs))].flatten(), obsid)
-    csv_out(obsid, median, peak, std)
+    valid_diffs = diffs[np.logical_not(np.isnan(diffs))].flatten()
+    median, peak, std = histo_diffs(valid_diffs, obsid)
+    median_abs_diff = np.median(np.abs(valid_diffs))
+    csv_out(obsid, median, peak, std, median_abs_diff)
 
     if options.metafits is not None:
         if os.path.exists(options.metafits):
