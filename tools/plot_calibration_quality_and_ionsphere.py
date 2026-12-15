@@ -5,7 +5,7 @@
 # Also saves a combined CSV of calibration and ionosphere statistics.
 # Output filenames include a shared timestamp for each run.
 # will add more plots later.
-# usage: singularity exec $GXCONTAINER python3 $MYSOFTWARE/sea_src/bin/plot_calibration_quality_and_ionsphere.py <project_name> <obsnum_list.txt>
+# usage: singularity exec $GXCONTAINER python3 $MYSOFTWARE/tools/plot_calibration_quality_and_ionsphere.py <project_name> <obsnum_list.txt>
 
 
 import h5py
@@ -17,12 +17,27 @@ from matplotlib.colors import Normalize
 from matplotlib.lines import Line2D
 import argparse
 from datetime import datetime
+import astropy.units as u
+from astropy.coordinates import SkyCoord
 from astropy.time import Time
 
 
+# Positions match the A-team source list in generate_ateam_subtract_model.py.
+A_TEAM = {
+    'CasA': '23h23m24.000s +58d48m54.00s',
+    'CygA': '19h59m28.35663s +40d44m02.0970s',
+    'HerA': '16h51m11.4s +04d59m20s',
+    'CenA': '13h25m27.600s -43d01m09s',
+    'VirA': '12h30m49.42338s +12d23m28.0439s',
+    'HydA': '09h18m05.651s -12d05m43.99s',
+    'Crab': '05h34m31.94s +22d00m52.2s',
+    'PicA': '05h19m49.7229s -45d46m43.853s',
+}
+
+
 def usage():
-    print("Usage: singularity exec $GXCONTAINER python3 $MYSOFTWARE/sea_src/bin/plot_calibration_quality_and_ionsphere.py <project_name> <obsnum_list.txt>")
-    print("Example: singularity exec $GXCONTAINER python3 $MYSOFTWARE/sea_src/bin/plot_calibration_quality_and_ionsphere.py myproject obs_list.txt")
+    print("Usage: singularity exec $GXCONTAINER python3 $MYSOFTWARE/tools/plot_calibration_quality_and_ionsphere.py <project_name> <obsnum_list.txt>")
+    print("Example: singularity exec $GXCONTAINER python3 $MYSOFTWARE/tools/plot_calibration_quality_and_ionsphere.py myproject obs_list.txt")
 
 def read_calibration_spread(obsnum, project_dir):
     """
@@ -72,7 +87,7 @@ def plot_calibration_spread_sky_map(obsnum_list, project_dir, list_name, run_sta
     if '' in date_list:
         dates.append('')
         print('WARNING: some calibration CSVs have no UTC date; plotting them as Unknown date.')
-    markers = ['x', '+', 'o', '^', 's', 'D', 'v', '<', '>', 'P', 'X', '*', 'h', 'p', '1', '2', '3', '4']
+    markers = ['x', '+', 'o', '^', 's', 'D', 'v', '<', '>', 'P', 'X', 'd', 'h', 'p', '1', '2', '3', '4']
     if len(dates) > len(markers):
         raise ValueError(f'Too many UTC dates for distinct sky-map markers: {len(dates)} (maximum {len(markers)}).')
 
@@ -89,12 +104,32 @@ def plot_calibration_spread_sky_map(obsnum_list, project_dir, list_name, run_sta
         ax.scatter((ra_array[selected] % 360) / 15, dec_array[selected],
                    c=spread_array[selected], cmap='viridis', norm=norm, marker=marker,
                    s=10, linewidths=0.5, alpha=0.6)
+
+    longitude = np.linspace(0, 360, 1441) * u.deg
+    for latitude in (-10, 10):
+        boundary = SkyCoord(l=longitude, b=np.full(longitude.size, latitude) * u.deg,
+                            frame='galactic').icrs
+        ra_hours = boundary.ra.hour
+        breaks = np.where(np.abs(np.diff(ra_hours)) > 12)[0] + 1
+        for ra_segment, dec_segment in zip(np.split(ra_hours, breaks), np.split(boundary.dec.deg, breaks)):
+            ax.plot(ra_segment, dec_segment, color='black', linestyle=':', linewidth=1, zorder=2)
+
+    for name, position in A_TEAM.items():
+        source = SkyCoord(position, frame='icrs')
+        ax.scatter(source.ra.hour, source.dec.deg, marker='*', s=70, color='black', zorder=4)
+        ax.annotate(name, (source.ra.hour, source.dec.deg), xytext=(4, 4),
+                    textcoords='offset points', fontsize=8, zorder=5)
+
     sc = plt.cm.ScalarMappable(norm=norm, cmap='viridis')
-    if dates:
-        handles = [Line2D([], [], color='black', marker=marker, linestyle='none',
-                          markersize=6, label=date or 'Unknown date')
-                   for date, marker in zip(dates, markers)]
-        ax.legend(handles=handles, title='UTC date', loc='best')
+    handles = [Line2D([], [], color='black', marker=marker, linestyle='none',
+                      markersize=6, label=date or 'Unknown date')
+               for date, marker in zip(dates, markers)]
+    handles.extend([
+        Line2D([], [], color='black', marker='*',
+               linestyle='none', markersize=8, label='A-team source'),
+        Line2D([], [], color='black', linestyle=':', label=r'Galactic $|b|=10^\circ$'),
+    ])
+    ax.legend(handles=handles, title='UTC date / features', loc='best')
     ax.set_xlim(0, 24)
     ax.set_ylim(-90, 90)
     ax.set_xticks(np.arange(0, 25, 4))
