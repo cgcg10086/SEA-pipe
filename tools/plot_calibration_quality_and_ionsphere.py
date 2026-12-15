@@ -3,8 +3,9 @@
 # 	1. Calibration spread (degree) on sky map
 # 	2. Calibration spread + Ionosphere triage median vs obsnum
 # Also saves a combined CSV of calibration and ionosphere statistics.
+# Output filenames include a shared timestamp for each run.
 # will add more plots later.
-# usage: singularity exec $GXCONTAINER python3 plot_calibration_quality_and_ionsphere.py <project_name> <obsnum_list.txt>
+# usage: singularity exec $GXCONTAINER python3 $MYSOFTWARE/sea_src/bin/plot_calibration_quality_and_ionsphere.py <project_name> <obsnum_list.txt>
 
 
 import h5py
@@ -12,13 +13,16 @@ import numpy as np
 import os
 import csv
 import matplotlib.pyplot as plt
+from matplotlib.colors import Normalize
+from matplotlib.lines import Line2D
 import argparse
+from datetime import datetime
 from astropy.time import Time
 
 
 def usage():
-    print("Usage: python3 plot_calibration_quality_and_ionsphere.py <project_name> <obsnum_list.txt>")
-    print("Example: python3 plot_calibration_quality_and_ionsphere.py myproject obsnum_list.txt")
+    print("Usage: singularity exec $GXCONTAINER python3 $MYSOFTWARE/sea_src/bin/plot_calibration_quality_and_ionsphere.py <project_name> <obsnum_list.txt>")
+    print("Example: singularity exec $GXCONTAINER python3 $MYSOFTWARE/sea_src/bin/plot_calibration_quality_and_ionsphere.py myproject obs_list.txt")
 
 def read_calibration_spread(obsnum, project_dir):
     """
@@ -42,9 +46,10 @@ def read_calibration_spread(obsnum, project_dir):
                 elevation = float(row['elevation_deg'])
                 overall_spread = float(row['overall_spread_deg'])
                 frac_bad = float(row['frac_bad'])
-                return obsnum, ra, dec, elevation, overall_spread, frac_bad
+                utc_date = row.get('utc_date', '')
+                return obsnum, ra, dec, elevation, overall_spread, frac_bad, utc_date
 
-def plot_calibration_spread_sky_map(obsnum_list, project_dir, list_name):
+def plot_calibration_spread_sky_map(obsnum_list, project_dir, list_name, run_stamp):
     """
     plot each obsnum's calibration spread on sky map 
     """
@@ -52,17 +57,44 @@ def plot_calibration_spread_sky_map(obsnum_list, project_dir, list_name):
     ra_list = []
     dec_list = []
     spread_list = []
+    date_list = []
     for obsnum in obsnum_list:
         result = read_calibration_spread(obsnum, project_dir)
         if result is not None:
-            obsnum, ra, dec, elevation, overall_spread, frac_bad = result
+            obsnum, ra, dec, elevation, overall_spread, frac_bad, utc_date = result
             ra_list.append(ra)
             dec_list.append(dec)
             spread_list.append(overall_spread)
+            date_list.append(utc_date)
 
     # plot calibration spread on sky map
+    dates = sorted(set(date_list) - {''})
+    if '' in date_list:
+        dates.append('')
+        print('WARNING: some calibration CSVs have no UTC date; plotting them as Unknown date.')
+    markers = ['x', '+', 'o', '^', 's', 'D', 'v', '<', '>', 'P', 'X', '*', 'h', 'p', '1', '2', '3', '4']
+    if len(dates) > len(markers):
+        raise ValueError(f'Too many UTC dates for distinct sky-map markers: {len(dates)} (maximum {len(markers)}).')
+
     fig, ax = plt.subplots(figsize=(10, 5))
-    sc = ax.scatter((np.asarray(ra_list) % 360) / 15, dec_list, c=spread_list, cmap='viridis', marker='o', s=10)
+    ra_array = np.asarray(ra_list)
+    dec_array = np.asarray(dec_list)
+    spread_array = np.asarray(spread_list)
+    date_array = np.asarray(date_list)
+    norm = Normalize()
+    if spread_list:
+        norm.autoscale(np.ma.masked_invalid(spread_array))
+    for date, marker in zip(dates, markers):
+        selected = date_array == date
+        ax.scatter((ra_array[selected] % 360) / 15, dec_array[selected],
+                   c=spread_array[selected], cmap='viridis', norm=norm, marker=marker,
+                   s=10, linewidths=0.5, alpha=0.6)
+    sc = plt.cm.ScalarMappable(norm=norm, cmap='viridis')
+    if dates:
+        handles = [Line2D([], [], color='black', marker=marker, linestyle='none',
+                          markersize=6, label=date or 'Unknown date')
+                   for date, marker in zip(dates, markers)]
+        ax.legend(handles=handles, title='UTC date', loc='best')
     ax.set_xlim(0, 24)
     ax.set_ylim(-90, 90)
     ax.set_xticks(np.arange(0, 25, 4))
@@ -72,7 +104,9 @@ def plot_calibration_spread_sky_map(obsnum_list, project_dir, list_name):
     ax.set_ylabel('Dec (deg)')
     fig.colorbar(sc, ax=ax, label='Calibration Spread (deg)')
     ax.set_title(f' Calibration Phase Solution Linear Fit Residual Spread (deg)\n{list_name}')
-    fig.savefig(os.path.join(project_dir, f'calibration_spread_sky_map_{list_name}.png'))
+    output_path = os.path.join(project_dir, f'calibration_spread_sky_map_{list_name}_{run_stamp}.png')
+    with open(output_path, 'xb') as f:
+        fig.savefig(f, format='png')
     plt.close(fig)
 
 def read_ionosphere_median(obsnum, project_dir):
@@ -95,12 +129,12 @@ def read_ionosphere_median(obsnum, project_dir):
                 # return obsnum, median, peak, std, median_abs_diff_deg
                 return obsnum, median
 
-def write_combined_statistics(obsnum_list, project_dir, list_name):
+def write_combined_statistics(obsnum_list, project_dir, list_name, run_stamp):
     required_calibration_columns = [
         'ra_deg', 'dec_deg', 'elevation_deg', 'overall_spread_deg',
         'fitted_tile_pols', 'valid_channel_residuals', 'frac_bad',
     ]
-    calibration_columns = required_calibration_columns.copy()
+    calibration_columns = ['utc_date'] + required_calibration_columns
     ionosphere_columns = ['median', 'peak', 'std', 'median_abs_diff_deg']
     rows = []
 
@@ -153,17 +187,17 @@ def write_combined_statistics(obsnum_list, project_dir, list_name):
                     row[f'ionosphere_{key}'] = value
         rows.append(row)
 
-    output_path = os.path.join(project_dir, f'calibration_ionosphere_statistics_{list_name}.csv')
+    output_path = os.path.join(project_dir, f'calibration_ionosphere_statistics_{list_name}_{run_stamp}.csv')
     columns = ['obsnum', 'autocal_qc_failed_file_present'] + calibration_columns + [f'ionosphere_{key}' for key in ionosphere_columns]
     if len(columns) != len(set(columns)):
         raise ValueError('Calibration and ionosphere column names conflict in the combined CSV')
-    with open(output_path, 'w', newline='') as f:
+    with open(output_path, 'x', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
     print(f'Combined statistics written to {output_path}')
 
-def plot_cal_spread_and_ionosphere_median_vs_obsnum(obsnum_list, project_dir, list_name):
+def plot_cal_spread_and_ionosphere_median_vs_obsnum(obsnum_list, project_dir, list_name, run_stamp):
     """
     plot calibration spread and ionosphere median vs obsnum
     when wide spread is due to ionosphere quick changes, there should be a correlation between the two curves.
@@ -229,7 +263,9 @@ def plot_cal_spread_and_ionosphere_median_vs_obsnum(obsnum_list, project_dir, li
     fig.legend(legend_handles.values(), legend_handles.keys(), loc='upper center',
                bbox_to_anchor=(0.5, 1 - 0.7 / figure_height), ncol=2)
     fig.tight_layout(rect=(0, 0, 1, 1 - 1.5 / figure_height))
-    fig.savefig(os.path.join(project_dir, f'calibration_spread_and_ionosphere_median_vs_obsnum_{list_name}.png'))
+    output_path = os.path.join(project_dir, f'calibration_spread_and_ionosphere_median_vs_obsnum_{list_name}_{run_stamp}.png')
+    with open(output_path, 'xb') as f:
+        fig.savefig(f, format='png')
     plt.close(fig)
 
 
@@ -252,6 +288,18 @@ if __name__ == "__main__":
         obsnum_list = [line.strip() for line in f.readlines()]
 
     list_name = os.path.splitext(os.path.basename(obsnum_list_file))[0]
-    write_combined_statistics(obsnum_list, project_dir, list_name)
-    plot_calibration_spread_sky_map(obsnum_list, project_dir, list_name)
-    plot_cal_spread_and_ionosphere_median_vs_obsnum(obsnum_list, project_dir, list_name)
+    minute_stamp = datetime.now().strftime('%Y%m%d_%H%M')
+    run_stamp = minute_stamp
+    sequence = 2
+    output_names = [
+        ('calibration_ionosphere_statistics', 'csv'),
+        ('calibration_spread_sky_map', 'png'),
+        ('calibration_spread_and_ionosphere_median_vs_obsnum', 'png'),
+    ]
+    while any(os.path.lexists(os.path.join(project_dir, f'{prefix}_{list_name}_{run_stamp}.{ext}'))
+              for prefix, ext in output_names):
+        run_stamp = f'{minute_stamp}_{sequence}'
+        sequence += 1
+    write_combined_statistics(obsnum_list, project_dir, list_name, run_stamp)
+    plot_calibration_spread_sky_map(obsnum_list, project_dir, list_name, run_stamp)
+    plot_cal_spread_and_ionosphere_median_vs_obsnum(obsnum_list, project_dir, list_name, run_stamp)

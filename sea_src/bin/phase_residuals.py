@@ -75,13 +75,14 @@ def read_tile_names(obsnum, project_dir, n_tiles):
 
 
 def read_pointing(obsnum, project_dir):
-    """Read pointing-centre RA, Dec and elevation in degrees from the metafits."""
+    """Read pointing coordinates and observation date from the metafits."""
     metafits_file = Path(project_dir) / str(obsnum) / f"{obsnum}.metafits"
     header = fits.getheader(metafits_file)
     pointing = tuple(float(header[key]) for key in ("RA", "DEC", "ALTITUDE"))
     if not all(np.isfinite(value) for value in pointing):
         raise ValueError(f"Non-finite pointing coordinates or elevation in {metafits_file}.")
-    return pointing
+    utc_date = header["DATE-OBS"][:10]
+    return *pointing, utc_date
 
 
 def fit_line_naive(x, y):
@@ -234,7 +235,7 @@ if __name__ == "__main__":
         raise ValueError("The solution file contains no tiles.")
     frac_bad = compute_frac_bad(sol_ref)
     print(f"Fraction of invalid or zero referenced XX/YY gains: {frac_bad:.4f}")
-    ra_deg, dec_deg, elevation_deg = read_pointing(obsnum, project_dir)
+    ra_deg, dec_deg, elevation_deg, utc_date = read_pointing(obsnum, project_dir)
     
     try:
         tile_names = read_tile_names(obsnum, project_dir, n_tiles)
@@ -320,8 +321,8 @@ if __name__ == "__main__":
     overall_spread = compute_overall_spread(all_residuals, channel_counts)
     with open(output_dir / 'phase_residuals_overall.csv', mode='w', newline='') as file:
         writer = csv.writer(file)
-        writer.writerow(['obsnum', 'ra_deg', 'dec_deg', 'elevation_deg', 'overall_spread_deg',
+        writer.writerow(['obsnum', 'utc_date', 'ra_deg', 'dec_deg', 'elevation_deg', 'overall_spread_deg',
                          'fitted_tile_pols', 'valid_channel_residuals', 'frac_bad'])
-        writer.writerow([obsnum, ra_deg, dec_deg, elevation_deg, overall_spread,
+        writer.writerow([obsnum, utc_date, ra_deg, dec_deg, elevation_deg, overall_spread,
                          len(channel_counts), sum(channel_counts), frac_bad])
     print(f"Overall phase residual spread: {overall_spread:.3f} degrees (phase_residuals_overall.csv)")
